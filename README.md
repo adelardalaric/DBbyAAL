@@ -370,17 +370,21 @@ langsung dan dikonfirmasi sebelum dikerjakan:
 
 ## Update 4.3 (Ranking Salesman)
 
-- **By Subbrand & Divisi → 🏆 Ranking Salesman** (blok baru di bagian bawah halaman).
-  Skor = **40% × %Omzet** (Net Sales ÷ Target) **+ 30% × %EC** (EC ÷ (EC Standar × HKA)) **+ 30% × %OA** (OA ÷ CB Standar).
-  Tabel menampilkan angka mentah tiap komponen, ranking 🥇🥈🥉, dan tombol Download Excel.
+- **By Subbrand & Divisi → 🏆 Ranking Salesman** (blok baru di bagian bawah halaman), dihitung **per divisi**
+  (Coffee / Cereal / Instant Food / Homecare):
+  - %Omzet divisi = Net Sales divisi ÷ Target divisi (bobot 40%)
+  - %EC divisi = EC divisi ÷ (EC Standar Team × HKA) (bobot 30%) — EC standar sesuai salesforce masing-masing
+  - %OA divisi = OA divisi ÷ CB Standar Team (bobot 30%)
+  - **Skor divisi** = 0,4 × %Omzet + 0,3 × %EC + 0,3 × %OA; **Skor Subbrand** = rata-rata skor keempat divisi.
+  - Contoh (Fitri TO Grosir, Coffee): omzet 46,9% · EC 162/288 = 56,2% · OA 91/90 = 101,1% → skor 66,0.
+  - Ada tabel detail per divisi (Target, Net Sales, EC, Target EC, OA, CB, tiap %) + Download Excel.
 - **Menu baru 🏆 Ranking Salesman** (baris menu 1, setelah Insentif):
-  **Skor Akhir = 40% × Skor Subbrand + 60% × %MHS**, dengan Skor Subbrand = skor di atas dan %MHS = Outlet Lolos MHS ÷
-  Jumlah Outlet DMP (CB) — angka yang sama dengan tabel "% MHS Keseluruhan" di menu MHS. Ada 3 kartu juara teratas.
+  **Skor Akhir = 40% × Skor Subbrand + 60% × %MHS**, %MHS = Outlet Lolos MHS ÷ Jumlah Outlet DMP (CB) —
+  angka yang sama dengan tabel "% MHS Keseluruhan" di menu MHS. Ada 3 kartu juara teratas.
 - Aturan yang dipakai (silakan koreksi kalau berbeda dari yang dimaksud):
-  - Komponen **tidak dibatasi 100%** secara default (capaian >100% menambah skor). Centang
-    "Batasi tiap komponen maks 100%" untuk membatasi.
-  - Salesman yang salah satu komponennya kosong (belum ada Target di file target, Team tanpa standar produktivitas,
-    atau belum ada CB di DMP) **tidak diranking** dan ditaruh paling bawah — bukan dihitung 0.
-  - Filter Team awalnya hanya berisi Team yang punya standar produktivitas (Team "Lainnya" bisa ditambahkan manual).
-  - Mengikuti filter Periode/Week/Salesman sidebar; %MHS dihitung dari seluruh outlet salesman pada filter itu
-    (tanpa filter Rayon).
+  - Skor Subbrand = **rata-rata sederhana** keempat divisi (bobot divisi sama).
+  - Komponen **tidak dibatasi 100%** secara default; centang "Batasi tiap komponen maks 100%" untuk membatasi.
+  - Divisi tanpa Target tidak ikut dirata-ratakan; salesman tanpa satu pun divisi lengkap (atau Team tanpa standar
+    produktivitas / tanpa CB di DMP untuk %MHS) **tidak diranking**, ditaruh paling bawah — bukan dihitung 0.
+  - Filter Team awalnya hanya berisi Team yang punya standar produktivitas ("Lainnya" bisa ditambahkan manual).
+  - Mengikuti filter Periode/Week/Salesman sidebar; %MHS dari seluruh outlet salesman (tanpa filter Rayon).
