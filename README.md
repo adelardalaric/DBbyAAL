@@ -367,3 +367,20 @@ langsung dan dikonfirmasi sebelum dikerjakan:
     divisi (harus 100%, ditandai ⚠️ / merah di baris TOTAL kalau tidak).
   - **Total target semuanya**: 5 kartu di atas (Total Target MU 245 + tiap divisi, dari file Excel) dan baris
     **TOTAL** di tabel + tombol Download Excel.
+
+## Update 4.3 (Ranking Salesman)
+
+- **By Subbrand & Divisi → 🏆 Ranking Salesman** (blok baru di bagian bawah halaman).
+  Skor = **40% × %Omzet** (Net Sales ÷ Target) **+ 30% × %EC** (EC ÷ (EC Standar × HKA)) **+ 30% × %OA** (OA ÷ CB Standar).
+  Tabel menampilkan angka mentah tiap komponen, ranking 🥇🥈🥉, dan tombol Download Excel.
+- **Menu baru 🏆 Ranking Salesman** (baris menu 1, setelah Insentif):
+  **Skor Akhir = 40% × Skor Subbrand + 60% × %MHS**, dengan Skor Subbrand = skor di atas dan %MHS = Outlet Lolos MHS ÷
+  Jumlah Outlet DMP (CB) — angka yang sama dengan tabel "% MHS Keseluruhan" di menu MHS. Ada 3 kartu juara teratas.
+- Aturan yang dipakai (silakan koreksi kalau berbeda dari yang dimaksud):
+  - Komponen **tidak dibatasi 100%** secara default (capaian >100% menambah skor). Centang
+    "Batasi tiap komponen maks 100%" untuk membatasi.
+  - Salesman yang salah satu komponennya kosong (belum ada Target di file target, Team tanpa standar produktivitas,
+    atau belum ada CB di DMP) **tidak diranking** dan ditaruh paling bawah — bukan dihitung 0.
+  - Filter Team awalnya hanya berisi Team yang punya standar produktivitas (Team "Lainnya" bisa ditambahkan manual).
+  - Mengikuti filter Periode/Week/Salesman sidebar; %MHS dihitung dari seluruh outlet salesman pada filter itu
+    (tanpa filter Rayon).

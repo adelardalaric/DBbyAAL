@@ -987,6 +987,44 @@ def hitung_mhs_by_salesman(tampil: pd.DataFrame, df_scope: pd.DataFrame, outlet_
     return out.drop(columns=[COL["kode_sales"]])
 
 
+# ---------------------------------------------------------------- Ranking Salesman (Update 4.3)
+RANK_W_SUBBRAND = {"% Omzet": 0.40, "% EC": 0.30, "% OA": 0.30}     # Ranking di menu By Subbrand & Divisi
+RANK_W_FINAL = {"Skor Subbrand": 0.40, "% MHS": 0.60}                 # Menu Ranking Salesman (gabungan)
+
+
+def hitung_skor_subbrand(ringkasan: pd.DataFrame, hka: float, batasi_100: bool = False) -> pd.DataFrame:
+    """Skor = 40% x %Omzet (Net Sales / Target) + 30% x %EC (EC / (EC Standar x HKA)) + 30% x %OA (OA / CB Standar).
+    Komponen yang tidak punya pembagi (mis. belum ada Target) dibiarkan kosong -> Skor kosong -> tidak diranking."""
+    d = ringkasan[["Kode Sales", "Salesman", "Team", "Net Sales", "Target", "EC", "OA", "CB Standar"]].copy()
+    d["Target EC"] = d["Team"].map(lambda t: PRODUKTIVITY_STANDAR.get(t, {}).get("ec_day", np.nan)) * hka
+    with np.errstate(divide="ignore", invalid="ignore"):
+        d["% Omzet"] = np.where(d["Target"] > 0, d["Net Sales"] / d["Target"] * 100, np.nan)
+        d["% EC"] = np.where(d["Target EC"] > 0, d["EC"] / d["Target EC"] * 100, np.nan)
+        d["% OA"] = np.where(d["CB Standar"] > 0, d["OA"] / d["CB Standar"] * 100, np.nan)
+    use = d[list(RANK_W_SUBBRAND)]
+    if batasi_100:
+        use = use.clip(upper=100)
+    d["Skor Subbrand"] = sum(use[k] * w for k, w in RANK_W_SUBBRAND.items())     # NaN bila salah satu komponen kosong
+    return d
+
+
+def tambah_rank(d: pd.DataFrame, skor_col: str) -> pd.DataFrame:
+    d = d.copy()
+    d["Rank"] = d[skor_col].rank(ascending=False, method="min")
+    return d.sort_values([skor_col, "Salesman"], ascending=[False, True], na_position="last")
+
+
+def fmt_rank(r) -> str:
+    if pd.isna(r):
+        return "-"
+    r = int(r)
+    return {1: "🥇 1", 2: "🥈 2", 3: "🥉 3"}.get(r, str(r))
+
+
+def fmt_skor(v) -> str:
+    return "-" if pd.isna(v) else f"{v:.1f}"
+
+
 # =====================================================================
 # 4. AKSES & SIDEBAR — password gate, Option (upload / pakai file lama),
 #    Tahun, Pilih Salesman, Periode/Week/HKA/CB
@@ -1864,7 +1902,7 @@ mhs_by_sales_all = hitung_mhs_by_salesman(mhs_resume_all, df_filtered, outlet_co
 # Hanya halaman yang dipilih yang dihitung/ditampilkan, jadi dashboard juga lebih ringan.
 # =====================================================================
 NAV_ROW1 = ["📊 Overview", "🧑‍💼 By Salesman", "📇 Capaian Salesman", "🗺️ By Wilayah",
-            "🏷️ By Subbrand & Divisi", "📦 MHS", "🎯 Insentif"]
+            "🏷️ By Subbrand & Divisi", "📦 MHS", "🎯 Insentif", "🏆 Ranking Salesman"]
 NAV_ROW2 = ["📋 LATO", "🆕 LTD NPL", "📐 Paretto", "🧩 Breakdown Target", "🔗 Ikat Target", "🗃️ Stock", "📈 Performance SS", "📖 Read Me"]
 
 if st.session_state.get("page") not in NAV_ROW1 + NAV_ROW2:
@@ -2182,6 +2220,37 @@ if page == "🏷️ By Subbrand & Divisi":
         download_button(tbl_breakdown, "Download Excel (Breakdown Subbrand per Salesman)",
                          f"breakdown_subbrand_{salesman_for_breakdown}.xlsx", "dl_breakdown_sb")
 
+    st.write("")
+    with st.container(border=True):
+        st.markdown("#### 🏆 Ranking Salesman (Omzet 40% · EC 30% · OA 30%)")
+        st.caption("Skor = 40% × %Omzet (Net Sales ÷ Target) + 30% × %EC (EC ÷ (EC Standar × HKA)) + "
+                   "30% × %OA (OA ÷ CB Standar). Ikut filter Periode/Week/Salesman di sidebar. Salesman yang belum "
+                   "punya Target (atau Team tanpa standar produktivitas) tidak bisa dihitung skornya sehingga "
+                   "ditampilkan paling bawah tanpa ranking. Filter Team awalnya hanya berisi Team yang punya standar "
+                   "produktivitas (Team 'Lainnya' bisa ditambahkan manual).")
+        rk1, rk2 = st.columns([3, 1.6])
+        with rk1:
+            team_opts_rk = sorted(ringkasan_sales["Team"].dropna().unique().tolist())
+            team_rk = st.multiselect("Filter Team", team_opts_rk, default=[t_ for t_ in team_opts_rk if t_ in PRODUKTIVITY_STANDAR] or team_opts_rk, key=fkey("rank_sb_team"))
+        with rk2:
+            cap_rk = st.checkbox("Batasi tiap komponen maks 100%", value=False, key="rank_sb_cap")
+        sk = hitung_skor_subbrand(ringkasan_sales[ringkasan_sales["Team"].isin(team_rk)], hka, cap_rk)
+        sk = tambah_rank(sk, "Skor Subbrand")
+        if sk.empty:
+            st.info("Tidak ada salesman pada filter saat ini.")
+        else:
+            tbl_rk = pd.DataFrame({
+                "Rank": sk["Rank"].map(fmt_rank), "Salesman": sk["Salesman"], "Team": sk["Team"],
+                "Net Sales": sk["Net Sales"].map(fmt_rp), "Target": sk["Target"].map(fmt_rp),
+                "% Omzet (40%)": sk["% Omzet"].map(fmt_pct), "EC": sk["EC"].astype(int),
+                "Target EC": sk["Target EC"].map(lambda v: "-" if pd.isna(v) else f"{v:,.0f}"),
+                "% EC (30%)": sk["% EC"].map(fmt_pct), "OA": sk["OA"].astype(int),
+                "CB Standar": sk["CB Standar"].map(lambda v: "-" if pd.isna(v) else f"{v:,.0f}"),
+                "% OA (30%)": sk["% OA"].map(fmt_pct), "Skor": sk["Skor Subbrand"].map(fmt_skor)})
+            show_df(tbl_rk, hide_index=True, use_container_width=True, height=420)
+            download_button(sk.drop(columns=["Kode Sales"]), "Download Excel (Ranking Salesman — Subbrand)",
+                            "ranking_salesman_subbrand.xlsx", "dl_rank_sb")
+
 # ---------------------------------------------------------------- MHS
 if page == "📦 MHS":
     with st.container(border=True):
@@ -2270,6 +2339,66 @@ if page == "📦 MHS":
         show_df(summary_outlet, hide_index=True, use_container_width=True, height=380)
         download_button(summary_outlet, "Download Excel (Summary per Outlet — siap dibagikan)",
                          "mhs_summary_per_outlet.xlsx", "dl_mhs_summary")
+
+# ---------------------------------------------------------------- Ranking Salesman
+if page == "🏆 Ranking Salesman":
+    with st.container(border=True):
+        st.markdown("#### 🏆 Ranking Salesman — 40% Subbrand + 60% MHS")
+        st.caption("**Skor Akhir = 40% × Skor Subbrand + 60% × %MHS.** Skor Subbrand = hasil ranking di menu By Subbrand "
+                   "& Divisi (Omzet 40% · EC 30% · OA 30%). %MHS = Outlet Lolos MHS ÷ Jumlah Outlet DMP (CB) — "
+                   "angka yang sama dengan menu MHS (tabel '% MHS Keseluruhan'). Ikut filter Periode/Week/Salesman "
+                   "di sidebar. Salesman yang salah satu komponennya kosong (mis. belum ada Target atau belum ada "
+                   "data CB di DMP) ditampilkan paling bawah tanpa ranking.")
+        rf1, rf2 = st.columns([3, 1.6])
+        with rf1:
+            team_opts_rf = sorted(ringkasan_sales["Team"].dropna().unique().tolist())
+            team_rf = st.multiselect("Filter Team", team_opts_rf, default=[t_ for t_ in team_opts_rf if t_ in PRODUKTIVITY_STANDAR] or team_opts_rf, key=fkey("rank_fin_team"))
+        with rf2:
+            cap_rf = st.checkbox("Batasi tiap komponen maks 100%", value=False, key="rank_fin_cap")
+
+    base_rf = ringkasan_sales[ringkasan_sales["Team"].isin(team_rf)]
+    sk_rf = hitung_skor_subbrand(base_rf, hka, cap_rf)
+
+    # %MHS per salesman (sama dengan menu MHS: Outlet Lolos MHS / Jumlah Outlet DMP)
+    mhs_tampil = hitung_mhs_resume(df_filtered)
+    lolos_by_sales = (mhs_tampil.groupby("Salesman")["Lolos MHS"].sum() if not mhs_tampil.empty
+                      else pd.Series(dtype=float))
+    sk_rf["Jumlah Outlet (DMP)"] = sk_rf["Kode Sales"].map(outlet_count_dmp)
+    sk_rf["Outlet Lolos MHS"] = sk_rf["Salesman"].map(lolos_by_sales).fillna(0).astype(int)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sk_rf["% MHS"] = np.where(sk_rf["Jumlah Outlet (DMP)"].fillna(0) > 0,
+                                  sk_rf["Outlet Lolos MHS"] / sk_rf["Jumlah Outlet (DMP)"] * 100, np.nan)
+    mhs_use = sk_rf["% MHS"].clip(upper=100) if cap_rf else sk_rf["% MHS"]
+    sk_rf["Skor Akhir"] = (sk_rf["Skor Subbrand"] * RANK_W_FINAL["Skor Subbrand"]
+                           + mhs_use * RANK_W_FINAL["% MHS"])
+    sk_rf = tambah_rank(sk_rf, "Skor Akhir")
+
+    if sk_rf.empty:
+        st.info("Tidak ada salesman pada filter saat ini.")
+    else:
+        top3 = sk_rf[sk_rf["Skor Akhir"].notna()].head(3)
+        if not top3.empty:
+            st.write("")
+            tcols = st.columns(3)
+            for tc_, (_, t_) in zip(tcols, top3.iterrows()):
+                with tc_:
+                    kpi_card({1: "🥇", 2: "🥈", 3: "🥉"}[int(t_["Rank"])] if t_["Rank"] <= 3 else "🏅",
+                             t_["Salesman"], f"Skor {fmt_skor(t_['Skor Akhir'])}",
+                             f"Subbrand {fmt_skor(t_['Skor Subbrand'])} · %MHS {fmt_pct(t_['% MHS'])}")
+        st.write("")
+        with st.container(border=True):
+            tbl_rf = pd.DataFrame({
+                "Rank": sk_rf["Rank"].map(fmt_rank), "Salesman": sk_rf["Salesman"], "Team": sk_rf["Team"],
+                "% Omzet": sk_rf["% Omzet"].map(fmt_pct), "% EC": sk_rf["% EC"].map(fmt_pct),
+                "% OA": sk_rf["% OA"].map(fmt_pct),
+                "Skor Subbrand (40%)": sk_rf["Skor Subbrand"].map(fmt_skor),
+                "Outlet Lolos MHS": sk_rf["Outlet Lolos MHS"],
+                "Jumlah Outlet (DMP)": sk_rf["Jumlah Outlet (DMP)"].map(lambda v: "-" if pd.isna(v) else f"{v:,.0f}"),
+                "% MHS (60%)": sk_rf["% MHS"].map(fmt_pct),
+                "Skor Akhir": sk_rf["Skor Akhir"].map(fmt_skor)})
+            show_df(tbl_rf, hide_index=True, use_container_width=True, height=460)
+            download_button(sk_rf.drop(columns=["Kode Sales"]), "Download Excel (Ranking Salesman)",
+                            "ranking_salesman.xlsx", "dl_rank_fin")
 
 # ---------------------------------------------------------------- Insentif
 if page == "🎯 Insentif":
