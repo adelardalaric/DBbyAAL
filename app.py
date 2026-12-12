@@ -114,6 +114,13 @@ TIPE_OUTLET_LABEL = {
 }
 DIVISI_LABEL = {"5": "Coffee", "6": "Cereal", "8": "Instant Food", "16": "Homecare"}
 
+# Menu Breakdown Target (Update 4.4) — label mengikuti sheet "BD TARGET (2)" di file Excel target.
+BD_KODE = ["5", "6", "8", "16"]
+BD_LABEL = {"5": "COFFEE", "6": "HEALTH FOOD", "8": "INSTANT FOOD", "16": "HOME CARE"}
+BD_ICON = {"5": "☕", "6": "🥣", "8": "🍜", "16": "🧴"}
+BD_CORE_SF = ["121", "120"]            # TO Retail, TO Grosir -> baris individual (bagian atas)
+BD_AFTER_SF = ["213", "226", "999"]    # Motoris, KVS ST, Sales Office -> baris individual (di bawah baris MUH)
+
 # Skema insentif M245 PERIODE OKTOBER-DESEMBER 2026 (update 3.5), dari PDF resmi
 # "Scheme TO Retail/TO Grosir/KLK/SS Okt-Des 2026" (update 25 September 2026).
 # Perubahan vs skema Agustus-September 2026 sebelumnya:
@@ -337,6 +344,25 @@ def inject_css():
     table.tbl.bd tr.tot td.bd-first {{ background:rgb(22,40,52); }}
     table.tbl.bd td {{ color:#E8EAF4; }}
     table.tbl.bd td.bad {{ color:#f87171; }}
+    /* Breakdown Target (Update 4.4): layout seperti sheet 'BD TARGET (2)' — kolom KD SALES & SALESMAN menempel di kiri */
+    table.tbl.bd2 thead th {{ box-sizing:border-box; }}
+    table.tbl.bd2 thead tr:nth-child(1) th {{ height:58px; }}
+    table.tbl.bd2 thead tr:nth-child(2) th {{ top:58px; height:34px; }}
+    table.tbl.bd2 th.grp {{ color:#7DD3FC; font-size:0.84rem; line-height:1.25; }}
+    table.tbl.bd2 th.grp .bd-sub {{ color:#E8EAF4; font-weight:700; font-size:0.74rem; }}
+    table.tbl.bd2 th, table.tbl.bd2 td {{ min-width:100px; }}
+    table.tbl.bd2 .gl {{ border-left:1px solid rgba(140,160,210,0.28); }}
+    table.tbl.bd2 th.bd-k, table.tbl.bd2 td.bd-k {{ position:sticky; left:0; z-index:3; min-width:96px; max-width:96px; font-weight:700;
+                                                   background:rgb(17,20,29); }}
+    table.tbl.bd2 th.bd-s, table.tbl.bd2 td.bd-s {{ position:sticky; left:96px; z-index:3; text-align:left; min-width:230px; font-weight:700;
+                                                   background:rgb(17,20,29); }}
+    table.tbl.bd2 thead th.bd-k, table.tbl.bd2 thead th.bd-s {{ z-index:5; }}
+    table.tbl.bd2 tbody tr:nth-child(even) td.bd-k, table.tbl.bd2 tbody tr:nth-child(even) td.bd-s {{ background:rgb(24,27,37); }}
+    table.tbl.bd2 tr.tot td {{ font-weight:800; background:rgba(125,211,252,0.10); border-top:2px solid rgba(125,211,252,0.5); }}
+    table.tbl.bd2 tr.tot td.bd-k, table.tbl.bd2 tr.tot td.bd-s {{ background:rgb(22,40,52); }}
+    table.tbl.bd2 tr.muh td {{ font-style:italic; }}
+    table.tbl.bd2 td {{ color:#E8EAF4; }}
+    table.tbl.bd2 td.bad {{ color:#f87171; }}
     table.tbl tr.row-alert td {{ background:#3b1414; color:#fca5a5; }}
     table.tbl td.c-bad {{ color:#f87171; font-weight:700; }}
     table.tbl td.c-ok {{ color:#4ade80; font-weight:700; }}
@@ -719,21 +745,47 @@ def load_target(file_bytes: bytes):
 
 @st.cache_data(show_spinner="Memproses file target Breakdown...")
 def load_target_breakdown(file_bytes: bytes) -> pd.DataFrame:
-    """Baca file Excel Breakdown Target (contoh: TARGET_FILE_BD.xlsx, sheet 'REKAP TARGET'): kolom
-    KD OUTLET, SKU, QTY, DIVISI, TARGET — satu baris per SKU per outlet. Dipakai di menu Breakdown Target
-    (Update 3.5 poin 4) untuk Target Area per divisi (dijumlah dari semua baris sesuai kode divisi)."""
+    """Baca sheet 'REKAP TARGET' dari Excel target (kolom KD OUTLET, SKU, QTY, DIVISI, TARGET — satu baris per SKU
+    per outlet) -> Target Area per divisi (dijumlah per kode divisi).
+    Update 4.4: dibaca dengan openpyxl MODE read_only dan HANYA sheet itu. Workbook target bulanan bisa berisi sheet
+    data mentah ratusan MB (mis. 'TARGET_DES_2026_M245.xlsx' ±120 MB); pd.read_excel biasa memuat SEMUA sheet ke
+    memori dan membuat app crash/out-of-memory."""
     from io import BytesIO
     empty = pd.DataFrame(columns=["Kode Outlet", "SKU", "Qty", "Divisi", "Target", "_divisi_norm"])
     if file_bytes is None:
         return empty
+    raw = None
     try:
-        xls = pd.ExcelFile(BytesIO(file_bytes))
+        from openpyxl import load_workbook
+        wb = load_workbook(BytesIO(file_bytes), read_only=True, data_only=True)
+        try:
+            sheet = next((n for n in wb.sheetnames if "REKAP TARGET" in re.sub(r"\s+", " ", n.strip().upper())),
+                         wb.sheetnames[0])
+            header, rows = None, []
+            for r in wb[sheet].iter_rows(values_only=True):
+                if header is None:
+                    if r and any(c is not None and str(c).strip() for c in r):
+                        header = [str(c).strip() if c is not None else "" for c in r]
+                    continue
+                if r and any(c is not None for c in r):
+                    rows.append(r)
+        finally:
+            wb.close()
+        if header:
+            n_ = len(header)
+            rows = [list(r[:n_]) + [None] * (n_ - len(r)) for r in rows]
+            raw = pd.DataFrame(rows, columns=header)
     except Exception:
-        return empty
-    sheet = _find_sheet(xls, ["REKAP TARGET"]) or xls.sheet_names[0]
+        raw = None
+    if raw is None:                      # cadangan: file kecil / format yang tidak bisa dibaca mode read_only
+        try:
+            xls = pd.ExcelFile(BytesIO(file_bytes))
+            sheet = _find_sheet(xls, ["REKAP TARGET"]) or xls.sheet_names[0]
+            raw = pd.read_excel(xls, sheet_name=sheet)
+            raw.columns = [str(c).strip() for c in raw.columns]
+        except Exception:
+            return empty
     try:
-        raw = pd.read_excel(xls, sheet_name=sheet, dtype=str)
-        raw.columns = [c.strip() for c in raw.columns]
         outlet_col = _find_col(raw.columns, ["OUTLET"])
         sku_col = _find_col(raw.columns, ["SKU"]) or _find_col(raw.columns, ["PRODUK"])
         qty_col = _find_col(raw.columns, ["QTY"])
@@ -1005,6 +1057,11 @@ def hitung_skor_subbrand(ringkasan: pd.DataFrame, df_scope: pd.DataFrame, hka: f
     base["Target EC"] = base["EC Standar/Hari"] * hka
     scope = df_scope[df_scope[COL["salesman"]].isin(base["Salesman"])]
     dl = hitung_divisi_long(scope)[["Salesman", "Divisi", "Target", "Net Sales"]]
+    # Satu nama salesman bisa dipakai >1 Kode Sales (mis. "VACANT MOTORIS BJM"): jumlahkan per nama x divisi supaya
+    # tidak ada baris ganda (sebelumnya pivot di bawah error "Index contains duplicate entries"). OA/EC di bawah
+    # sudah dihitung per nama, jadi tidak ikut terhitung dobel.
+    dl = (dl.groupby(["Salesman", "Divisi"], as_index=False, sort=False)
+            .agg(Target=("Target", lambda x_: x_.sum(min_count=1)), **{"Net Sales": ("Net Sales", "sum")}))
     f_ = scope[scope[COL["transtype"]] == "F"].copy()
     f_["Divisi"] = f_["_divisi_norm"].map(DIVISI_LABEL)
     oa_d = f_.groupby([COL["salesman"], "Divisi"])[COL["outlet"]].nunique().rename("OA").reset_index()
@@ -1014,7 +1071,8 @@ def hitung_skor_subbrand(ringkasan: pd.DataFrame, df_scope: pd.DataFrame, hka: f
     ec_d = ec_d.rename(columns={COL["salesman"]: "Salesman"})
     det = dl.merge(oa_d, on=["Salesman", "Divisi"], how="left").merge(ec_d, on=["Salesman", "Divisi"], how="left")
     det[["OA", "EC"]] = det[["OA", "EC"]].fillna(0)
-    det = det.merge(base[["Salesman", "Team", "Target EC", "CB Standar"]], on="Salesman", how="left")
+    det = det.merge(base.drop_duplicates(subset=["Salesman"])[["Salesman", "Team", "Target EC", "CB Standar"]],
+                    on="Salesman", how="left")
     with np.errstate(divide="ignore", invalid="ignore"):
         det["% Omzet"] = np.where(det["Target"] > 0, det["Net Sales"] / det["Target"] * 100, np.nan)
         det["% EC"] = np.where(det["Target EC"] > 0, det["EC"] / det["Target EC"] * 100, np.nan)
@@ -2603,182 +2661,307 @@ if page == "🆕 LTD NPL":
         st.info("Menu ini akan dikembangkan lebih lanjut setelah definisi rumus LTD NPL dikonfirmasi.")
 
 # ---------------------------------------------------------------- Paretto
+# ---------------------------------------------------------------- Breakdown Target (Update 4.4)
+def bd_sf_code(raw) -> str:
+    m_ = re.match(r"\s*(\d+)", str(raw))
+    return m_.group(1) if m_ else ""
+
+
+def bd_kontribusi(df_year: pd.DataFrame, periode_dasar: list):
+    """Kontribusi per entitas x divisi dari RATA-RATA Harga Bruto (F + R; R sudah negatif di sumber data) pada
+    `periode_dasar` (default: 3 periode terakhir). Persis logika sheet BASE DATA / PVT INTI di Excel target:
+    rata-rata per periode per salesman per divisi ÷ rata-rata seluruh area pada divisi yang sama.
+    - Dikunci ke KODE SALES (bukan nama): salesman yang diganti di tengah periode (nama beda, kode sama) tetap 1 baris,
+      namanya diambil dari transaksi terakhir.
+    - Entitas individual: Salesforce 121 TO Retail & 120 TO Grosir (baris atas), 213 Motoris, 226 KVS ST,
+      999 Sales Office (baris bawah). Semua salesman lain digabung jadi satu baris 'MUH'.
+    - Rata-rata = total ÷ jumlah periode dasar (salesman yang baru aktif sebagian periode ikut dibagi penuh).
+    Return None kalau tidak ada penjualan pada periode dasar."""
+    kc, sc, pc, bc, dc = COL["kode_sales"], COL["salesman"], COL["periode"], COL["bruto"], "_divisi_norm"
+    if df_year.empty or not periode_dasar:
+        return None
+    n_per = len(periode_dasar)
+    d4 = df_year[df_year[dc].isin(BD_KODE)]
+    base = d4[d4[pc].isin(periode_dasar)]
+    if base.empty:
+        return None
+    latest = df_year[pc].max()
+    kodes = set(base[kc].unique()) | set(df_year.loc[df_year[pc] == latest, kc].unique())
+    scope = df_year[df_year[kc].isin(kodes)]
+    info = (scope.sort_values(COL["tanggal"]).groupby(kc)
+            .agg(Nama=(sc, "last"), SF=(COL["salesforce"], "last")))
+    info["sf"] = info["SF"].map(bd_sf_code)
+    info["ent"] = np.where(info["sf"].isin(BD_CORE_SF + BD_AFTER_SF), info.index.astype(str), "MUH")
+
+    pv = (base.pivot_table(index=kc, columns=dc, values=bc, aggfunc="sum", fill_value=0)
+          .reindex(index=info.index, columns=BD_KODE, fill_value=0)) / n_per
+    pp = (base.pivot_table(index=kc, columns=pc, values=bc, aggfunc="sum", fill_value=0)
+          .reindex(index=info.index, fill_value=0))
+    pp.columns = [int(c) for c in pp.columns]
+    avg_ent = pv.groupby(info["ent"]).sum()
+    pp_ent = pp.groupby(info["ent"]).sum()
+    area = pv.sum()
+
+    rows = []
+    for e_, g_ in info.groupby("ent"):
+        if e_ == "MUH":
+            rows.append((e_, "", "MUH", 1))
+        else:
+            r_ = g_.iloc[0]
+            rows.append((e_, str(e_), r_["Nama"], 0 if r_["sf"] in BD_CORE_SF else 2))
+    ent_df = pd.DataFrame(rows, columns=["key", "Kode", "Entitas", "Grup"]).set_index("key")
+    for k_ in BD_KODE:
+        ent_df[f"Avg_{k_}"] = avg_ent[k_].reindex(ent_df.index).fillna(0)
+    ent_df["Avg_ALL"] = ent_df[[f"Avg_{k_}" for k_ in BD_KODE]].sum(axis=1)
+    for k_ in BD_KODE:
+        ent_df[f"Pct_{k_}"] = (ent_df[f"Avg_{k_}"] / area[k_] * 100) if area[k_] else 0.0
+    ent_df["Pct_ALL"] = (ent_df["Avg_ALL"] / area.sum() * 100) if area.sum() else 0.0
+    ent_df = ent_df.sort_values(["Grup", "Avg_ALL"], ascending=[True, False])
+
+    nm_by_kode = scope.groupby(kc)[sc].agg(lambda x_: set(x_.dropna().astype(str)))
+    names: dict = {}
+    for kode_, ent_ in info["ent"].items():
+        names.setdefault(ent_, set()).update(nm_by_kode.get(kode_, set()))
+    return {"ent": ent_df, "area": area, "pp": pp_ent.reindex(ent_df.index).fillna(0), "names": names,
+            "n": n_per, "periode": sorted(int(x_) for x_ in periode_dasar)}
+
+
+def fmt_rp_signed(v) -> str:
+    if v is None or pd.isna(v):
+        return "-"
+    return ("-" if v < 0 else "") + fmt_rp(abs(v))
+
+
 if page == "🧩 Breakdown Target":
     with st.container(border=True):
-        st.markdown("#### 🧩 Breakdown Target — Kontribusi Sales & Adjustment Target per Divisi")
-        st.caption("Upload Excel Target (format sama seperti contoh TARGET_FILE_BD.xlsx — kolom KD OUTLET, SKU, "
-                   "QTY, DIVISI, TARGET) untuk dapat Target Area per divisi. Kontribusi tiap salesman dihitung "
-                   "dari file LBP yang sudah diupload (⚙️ Option): pencapaian salesman ÷ pencapaian area, "
-                   "per divisi (5-Coffee/6-Cereal/8-Instant Food/16-Homecare).")
-        bd_up = st.file_uploader("📎 Upload Excel Target Breakdown (.xlsx)", type=["xlsx"], key="bd_uploader")
+        st.markdown("#### 🧩 Breakdown Target — BD TARGET (kontribusi dari 3 bulan terakhir)")
+        st.caption("Upload Excel Target (sheet **REKAP TARGET**: KD OUTLET, SKU, QTY, DIVISI, TARGET) untuk mendapat "
+                   "Target Area per divisi. **Kontribusi %** tiap salesman = rata-rata Harga Bruto (F + R) pada periode "
+                   "dasar (default: 3 periode terakhir di data LBP) ÷ total area, per divisi. Tabel utama mengikuti "
+                   "sheet **BD TARGET (2)** di file Excel.")
+        up_n = st.session_state.get("bd_up_n", 0)
+        bd_up = st.file_uploader("📎 Upload Excel Target (.xlsx)", type=["xlsx"], key=f"bd_uploader_{up_n}")
         if bd_up is not None:
-            st.session_state["bd_target_bytes"] = bd_up.getvalue()
-            st.session_state["bd_target_name"] = bd_up.name
-        bd_bytes = st.session_state.get("bd_target_bytes")
-        if bd_bytes:
+            sig_ = (bd_up.name, bd_up.size)
+            if st.session_state.get("bd_sig") != sig_:
+                st.session_state["bd_target_df"] = load_target_breakdown(bd_up.getvalue())
+                st.session_state["bd_target_name"] = bd_up.name
+                st.session_state["bd_sig"] = sig_
+        if st.session_state.get("bd_target_df") is not None:
             bc1, bc2 = st.columns([5, 1])
             with bc1:
                 st.caption(f"File dipakai: **{st.session_state.get('bd_target_name', '-')}**")
             with bc2:
                 if st.button("🗑️ Hapus", key="bd_clear"):
-                    st.session_state.pop("bd_target_bytes", None)
-                    st.session_state.pop("bd_target_name", None)
+                    for k_ in ("bd_target_df", "bd_target_name", "bd_sig"):
+                        st.session_state.pop(k_, None)
+                    st.session_state["bd_up_n"] = up_n + 1
                     st.rerun()
 
-    if not bd_bytes:
-        st.info("Upload file Excel Target Breakdown dulu untuk mulai melihat menu ini.")
+    df_bd = st.session_state.get("bd_target_df")
+    kb = None
+    periode_dasar: list = []
+    if df_bd is None:
+        st.info("Upload file Excel Target dulu untuk mulai melihat menu ini.")
+    elif df_bd.empty:
+        st.error("File tidak bisa dibaca, atau kolom DIVISI & TARGET tidak ditemukan. Pastikan ada sheet "
+                 "'REKAP TARGET' dengan kolom KD OUTLET, SKU, QTY, DIVISI, TARGET.")
     else:
-        df_bd = load_target_breakdown(bd_bytes)
-        if df_bd.empty:
-            st.error("File tidak bisa dibaca, atau kolom DIVISI & TARGET tidak ditemukan. Pastikan formatnya "
-                     "sama seperti contoh TARGET_FILE_BD.xlsx (sheet 'REKAP TARGET').")
+        area_target_divisi = df_bd.groupby("_divisi_norm")["Target"].sum()
+        area_tgt_div = {k_: float(area_target_divisi.get(k_, 0)) for k_ in BD_KODE}
+        area_tgt_mu = sum(area_tgt_div.values())          # = Grand Total sheet PIVOT (baris subtotal diabaikan)
+
+        per_opts = sorted(df_lbp[COL["periode"]].dropna().astype(int).unique().tolist())
+        st.write("")
+        periode_dasar = st.multiselect(
+            "Periode dasar kontribusi (default: 3 periode terakhir pada data LBP tahun aktif)", per_opts,
+            default=per_opts[-3:], key=f"bd_per_{tahun_aktif}")
+        if not periode_dasar:
+            st.warning("Pilih minimal 1 periode dasar.")
         else:
-            area_target_divisi = df_bd.groupby("_divisi_norm")["Target"].sum()
+            kb = bd_kontribusi(df_lbp, periode_dasar)
+            if kb is None:
+                st.warning("Tidak ada penjualan divisi Coffee / Health Food / Instant Food / Home Care pada periode dasar.")
 
-            # Pencapaian (Net Sales) per salesman x divisi, dari LBP yang sudah difilter (Periode/Week/Salesman
-            # di sidebar) — "pencapaian area" per divisi = jumlah Net Sales SEMUA salesman pada scope ini.
-            kode_by_label = {v: k for k, v in DIVISI_LABEL.items()}
-            div_long_bd = hitung_divisi_long(df_filtered).copy()
-            div_long_bd["_divisi_norm"] = div_long_bd["Divisi"].map(kode_by_label)
-            area_net_divisi = div_long_bd.groupby("_divisi_norm")["Net Sales"].sum()
+    if kb is not None:
+        ent_df = kb["ent"]
+        n_per = kb["n"]
+        per_txt = ", ".join(str(x_) for x_ in kb["periode"])
+        st.caption(f"Kontribusi dihitung dari Periode **{per_txt}** tahun **{tahun_aktif}** — rata-rata = total ÷ {n_per} "
+                   f"periode, dibandingkan dengan seluruh area. Tidak terpengaruh filter Periode/Week di sidebar "
+                   f"(filter Salesman tetap menentukan baris yang tampil). Kalau periode terbaru baru berjalan "
+                   f"sebagian, kecualikan dari pilihan di atas.")
+        sel_names = set(salesman_terpilih)
+        vis = [e_ for e_ in ent_df.index if kb["names"].get(e_, set()) & sel_names]
+        full_scope = len(vis) == len(ent_df)
 
-            BD_KODE = list(DIVISI_LABEL.keys())                       # 5, 6, 8, 16
-            BD_SHOW = {"5": "Coffee", "6": "Cereal", "8": "Instant Food", "16": "Home Care"}
-            BD_ICON = {"5": "☕", "6": "🥣", "8": "🍜", "16": "🧴"}
-            area_tgt_div = {k: float(area_target_divisi.get(k, 0)) for k in BD_KODE}
-            area_tgt_mu = sum(area_tgt_div.values())                  # MU 245 = jumlah 4 divisi (baris subtotal file diabaikan)
-            area_net_mu = float(sum(area_net_divisi.get(k, 0) for k in BD_KODE))
+        if not vis:
+            st.info("Tidak ada salesman pada filter saat ini.")
+        else:
+            ev = ent_df.loc[vis]
+            import html as _html
 
-            # Entitas baris: salesman individual untuk Salesforce 120 TO GROSIR, 121 TO RETAIL, 213 MOTORIS,
-            # 226 KVS ST, 999 SALES OFFICE. Semua salesman di luar kode itu (116 MUH, dst) digabung jadi satu
-            # baris "MUH" (Update 3.7 poin 2).
-            BD_SF_ORDER = ["120", "121", "213", "226", "999"]
+            # ----- Kartu Target Area (baris 2 sheet BD TARGET = hasil PIVOT dari REKAP TARGET) -----
+            kcols = st.columns(5)
+            with kcols[0]:
+                kpi_card("🎯", "Total Target Area", fmt_rp(area_tgt_mu), "jumlah 4 divisi dari REKAP TARGET")
+            for kc_, k_ in zip(kcols[1:], BD_KODE):
+                with kc_:
+                    kpi_card(BD_ICON[k_], BD_LABEL[k_], fmt_rp(area_tgt_div[k_]), "target area")
 
-            def _sf_code(raw) -> str:
-                m_ = re.match(r"\s*(\d+)", str(raw))
-                return m_.group(1) if m_ else ""
+            t_bd, t_kon, t_area, t_rekap = st.tabs(
+                ["📋 BD TARGET", "📊 Kontribusi 3 Bulan", "🧮 Target Area (Pivot)", "📄 Rekap Target"])
 
-            code_by_sales = df_filtered.groupby(COL["salesman"])[COL["salesforce"]].first().map(_sf_code).to_dict()
-            div_long_bd["_sf"] = div_long_bd["Salesman"].map(code_by_sales).fillna("")
-            div_long_bd["Entitas"] = np.where(div_long_bd["_sf"].isin(BD_SF_ORDER), div_long_bd["Salesman"], "MUH")
-
-            st.write("")
-            salesman_bd = st.multiselect("Filter salesman", salesman_terpilih, default=salesman_terpilih,
-                                          key=fkey("bd_salesman_filter"))
-            full_scope = set(salesman_bd) == set(salesman_terpilih)
-            sub_bd = div_long_bd[div_long_bd["Salesman"].isin(salesman_bd)]
-
-            if sub_bd.empty:
-                st.info("Tidak ada salesman pada filter saat ini.")
-            else:
-                ent_rank = {}
-                for ent_, sf_ in sub_bd[["Entitas", "_sf"]].drop_duplicates().itertuples(index=False):
-                    ent_rank[ent_] = (99, "") if ent_ == "MUH" else (BD_SF_ORDER.index(sf_), ent_)
-                ents = sorted(ent_rank, key=lambda e_: (ent_rank[e_][0], ent_rank[e_][1]))
-                net_pv = (sub_bd.groupby(["Entitas", "_divisi_norm"])["Net Sales"].sum()
-                          .unstack(fill_value=0).reindex(index=ents, columns=BD_KODE, fill_value=0))
-
-                # Kontribusi % per entitas per divisi (Net Sales entitas ÷ Net Sales area, dari LBP)
-                kontr = pd.DataFrame({k: (net_pv[k] / area_net_divisi.get(k, 0) * 100) if area_net_divisi.get(k, 0) else 0.0
-                                      for k in BD_KODE}, index=ents)
-
-                # ----- Total target semuanya (kartu ringkas, dari file Excel) -----
-                kcols = st.columns(5)
-                with kcols[0]:
-                    kpi_card("🎯", "Total Target MU 245", fmt_rp(area_tgt_mu), "jumlah 4 divisi dari file Excel")
-                for kc_, k_ in zip(kcols[1:], BD_KODE):
-                    with kc_:
-                        kpi_card(BD_ICON[k_], BD_SHOW[k_], fmt_rp(area_tgt_div[k_]), "target area (file Excel)")
-
-                # ----- Menu Adjustment -----
-                st.write("")
+            # ======================= TAB 1: BD TARGET =======================
+            with t_bd:
                 reset_n = st.session_state.get("bd_reset_n", 0)
                 with st.container(border=True):
-                    st.markdown("#### ✏️ Menu Adjustment")
-                    st.caption("Ubah **Adjustment %** per divisi di tabel ini (nilai awal = Kontribusi % hasil hitungan LBP: "
-                               "Net Sales ÷ Net Sales area). Target tiap baris = Adjustment % × Target Area divisi, dan "
-                               "tabel Breakdown Target di bawah ikut berubah otomatis. Idealnya total tiap divisi = 100%.")
-                    edit_base = pd.DataFrame({"Entitas": ents})
+                    st.markdown("#### ✏️ Adjustment % per divisi")
+                    st.caption("Nilai awal = Kontribusi % dari rata-rata periode dasar. Ubah di tabel ini kalau persentase "
+                               "perlu disesuaikan (mis. MUH atau Motoris/KVS ST ditetapkan manual); kolom **%** dan "
+                               "**TARGET** di tabel BD TARGET di bawah ikut berubah. Idealnya total tiap divisi = 100%.")
+                    edit_base = pd.DataFrame({"KD SALES": ev["Kode"].values, "SALESMAN": ev["Entitas"].values})
                     for k_ in BD_KODE:
-                        edit_base[f"{BD_SHOW[k_]} Adj %"] = kontr[k_].values
-                    ccfg = {"Entitas": st.column_config.TextColumn("Entitas", disabled=True, pinned=True)}
+                        edit_base[f"{BD_LABEL[k_]} %"] = ev[f"Pct_{k_}"].values
+                    ccfg = {"KD SALES": st.column_config.TextColumn("KD SALES", disabled=True),
+                            "SALESMAN": st.column_config.TextColumn("SALESMAN", disabled=True)}
                     for k_ in BD_KODE:
-                        ccfg[f"{BD_SHOW[k_]} Adj %"] = st.column_config.NumberColumn(
-                            f"{BD_ICON[k_]} {BD_SHOW[k_]} Adj %", format="%.1f%%", min_value=0.0, max_value=100.0, step=0.1)
-                    try:
-                        edited = st.data_editor(edit_base, key=fkey(f"bd_editor_{reset_n}", salesman_bd), hide_index=True,
-                                                width="stretch", column_config=ccfg)
-                    except Exception:
-                        ccfg["Entitas"] = st.column_config.TextColumn("Entitas", disabled=True)
-                        edited = st.data_editor(edit_base, key=fkey(f"bd_editor_{reset_n}", salesman_bd), hide_index=True,
-                                                width="stretch", column_config=ccfg)
+                        ccfg[f"{BD_LABEL[k_]} %"] = st.column_config.NumberColumn(
+                            f"{BD_ICON[k_]} {BD_LABEL[k_]} %", format="%.1f%%", min_value=0.0, max_value=100.0, step=0.1)
+                    edited = st.data_editor(edit_base, key=fkey(f"bd_editor_{reset_n}", periode_dasar), hide_index=True,
+                                            width="stretch", column_config=ccfg)
                     if st.button("↺ Reset semua Adjustment ke Kontribusi %", key="bd_reset_btn"):
                         st.session_state["bd_reset_n"] = reset_n + 1
                         st.rerun()
 
-                adj = pd.DataFrame({k: pd.to_numeric(edited[f"{BD_SHOW[k]} Adj %"], errors="coerce").fillna(0).values
-                                    for k in BD_KODE}, index=ents)
-                tgt_ent = pd.DataFrame({k: adj[k] / 100 * area_tgt_div[k] for k in BD_KODE}, index=ents)
-                tgt_ent["MU"] = tgt_ent[BD_KODE].sum(axis=1)
-                net_mu_ent = net_pv[BD_KODE].sum(axis=1)
+                adj = pd.DataFrame({k_: pd.to_numeric(edited[f"{BD_LABEL[k_]} %"], errors="coerce").fillna(0).values
+                                    for k_ in BD_KODE}, index=ev.index)
+                tgt = pd.DataFrame({k_: adj[k_] / 100 * area_tgt_div[k_] for k_ in BD_KODE}, index=ev.index)
+                total = tgt.sum(axis=1)
+                pct_tot = (total / area_tgt_mu * 100) if area_tgt_mu else total * 0.0
+                avg3 = ev["Avg_ALL"]
+                selisih = avg3 - total               # kolom P sheet BD TARGET: rata-rata 3 bln − total target
 
-                # Cek total Adjustment per divisi
                 chk = []
                 for k_ in BD_KODE:
                     tot_ = float(adj[k_].sum())
-                    ok_ = abs(tot_ - 100) <= 0.05
-                    chk.append(f"{BD_ICON[k_]} {BD_SHOW[k_]}: **{tot_:.1f}%** {'✓' if ok_ else '⚠️'}")
+                    chk.append(f"{BD_ICON[k_]} {BD_LABEL[k_]}: **{tot_:.1f}%** {'✓' if abs(tot_ - 100) <= 0.05 else '⚠️'}")
                 if full_scope:
                     st.caption("Total Adjustment per divisi → " + " · ".join(chk))
 
-                # ----- Tabel Breakdown Target (lurus ke kanan: MU 245 | Coffee | Cereal | Instant Food | Home Care) -----
-                import html as _html
-                groups = [("MU 245", "🏢")] + [(BD_SHOW[k_], BD_ICON[k_]) for k_ in BD_KODE]
-                h1 = '<th rowspan="2" class="bd-first">Entitas</th>' + "".join(
-                    f'<th colspan="3" class="gl grp">{ic_} {_html.escape(nm_)}</th>' for nm_, ic_ in groups)
-                h2 = "".join('<th class="gl">Kontribusi %</th><th>Adjustment %</th><th>Target</th>' for _ in groups)
-
-                def _row(label, kont_vals, adj_vals, tgt_vals, cls="", flag=None):
-                    cells = [f'<td class="bd-first">{_html.escape(str(label))}</td>']
-                    for gi_ in range(5):
-                        bad_ = " bad" if (flag and gi_ > 0 and flag[gi_ - 1]) else ""
-                        cells.append(f'<td class="gl">{fmt_pct(kont_vals[gi_])}</td>'
-                                     f'<td class="{bad_.strip()}">{fmt_pct(adj_vals[gi_])}</td><td>{fmt_rp(tgt_vals[gi_])}</td>')
-                    return f'<tr class="{cls}">' + "".join(cells) + "</tr>"
+                hdr1 = '<th rowspan="2" class="bd-k">KD SALES</th><th rowspan="2" class="bd-s">SALESMAN</th>'
+                for k_ in BD_KODE:
+                    hdr1 += (f'<th colspan="2" class="gl grp">{BD_ICON[k_]} {BD_LABEL[k_]}'
+                             f'<div class="bd-sub">{fmt_rp(area_tgt_div[k_])}</div></th>')
+                hdr1 += f'<th colspan="2" class="gl grp">🏢 TOTAL<div class="bd-sub">{fmt_rp(area_tgt_mu)}</div></th>'
+                hdr1 += (f'<th rowspan="2" class="gl">RATA-RATA {n_per} BLN<br>(Harga Bruto)</th>'
+                         f'<th rowspan="2">SELISIH<br>(Rata-rata − Target)</th>')
+                hdr2 = "".join('<th class="gl">%</th><th>TARGET</th>' for _ in BD_KODE) + '<th class="gl">%</th><th>TOTAL</th>'
 
                 body = []
-                for e_ in ents:
-                    kont_mu = (net_mu_ent[e_] / area_net_mu * 100) if area_net_mu else 0.0
-                    adj_mu = (tgt_ent.loc[e_, "MU"] / area_tgt_mu * 100) if area_tgt_mu else 0.0
-                    body.append(_row(e_,
-                                     [kont_mu] + [kontr.loc[e_, k_] for k_ in BD_KODE],
-                                     [adj_mu] + [adj.loc[e_, k_] for k_ in BD_KODE],
-                                     [tgt_ent.loc[e_, "MU"]] + [tgt_ent.loc[e_, k_] for k_ in BD_KODE]))
-                tot_kont = [float(net_mu_ent.sum() / area_net_mu * 100) if area_net_mu else 0.0] + [float(kontr[k_].sum()) for k_ in BD_KODE]
-                tot_adj = [float(tgt_ent["MU"].sum() / area_tgt_mu * 100) if area_tgt_mu else 0.0] + [float(adj[k_].sum()) for k_ in BD_KODE]
-                tot_tgt = [float(tgt_ent["MU"].sum())] + [float(tgt_ent[k_].sum()) for k_ in BD_KODE]
-                flag_tot = [full_scope and abs(float(adj[k_].sum()) - 100) > 0.05 for k_ in BD_KODE]
-                body.append(_row("TOTAL", tot_kont, tot_adj, tot_tgt, cls="tot", flag=flag_tot))
+                for e_ in ev.index:
+                    r_ = ev.loc[e_]
+                    cells = [f'<td class="bd-k">{_html.escape(str(r_["Kode"]))}</td>',
+                             f'<td class="bd-s">{_html.escape(str(r_["Entitas"]))}</td>']
+                    for k_ in BD_KODE:
+                        cells.append(f'<td class="gl">{fmt_pct(adj.loc[e_, k_])}</td><td>{fmt_rp(tgt.loc[e_, k_])}</td>')
+                    cells.append(f'<td class="gl">{fmt_pct(pct_tot[e_])}</td><td>{fmt_rp(total[e_])}</td>')
+                    cells.append(f'<td class="gl">{fmt_rp(avg3[e_])}</td><td>{fmt_rp_signed(selisih[e_])}</td>')
+                    body.append(f'<tr class="{"muh" if r_["Grup"] == 1 else ""}">' + "".join(cells) + "</tr>")
+                tot_cells = ['<td class="bd-k"></td>', '<td class="bd-s">TOTAL</td>']
+                for k_ in BD_KODE:
+                    bad_ = ' class="bad"' if (full_scope and abs(float(adj[k_].sum()) - 100) > 0.05) else ""
+                    tot_cells.append(f'<td class="gl"><span{bad_}>{fmt_pct(float(adj[k_].sum()))}</span></td>'
+                                     f'<td>{fmt_rp(float(tgt[k_].sum()))}</td>')
+                tot_cells.append(f'<td class="gl">{fmt_pct(float(pct_tot.sum()))}</td><td>{fmt_rp(float(total.sum()))}</td>')
+                tot_cells.append(f'<td class="gl">{fmt_rp(float(avg3.sum()))}</td><td>{fmt_rp_signed(float(selisih.sum()))}</td>')
+                body.append('<tr class="tot">' + "".join(tot_cells) + "</tr>")
 
                 st.write("")
                 with st.container(border=True):
-                    st.markdown("#### 🧩 Breakdown Target")
-                    st.caption("Geser tabel ke kanan untuk melihat semua divisi (kolom Entitas tetap menempel di kiri). "
-                               "**MU 245** = jumlah target 4 divisi per baris. **MUH** = gabungan semua salesman di luar "
-                               "TO Grosir, TO Retail, Motoris, KVS ST dan Sales Office.")
-                    st.markdown('<div class="tbl-wrap"><table class="tbl bd"><thead><tr>' + h1 + "</tr><tr>" + h2 +
+                    st.markdown("#### 📋 BD TARGET")
+                    st.caption("Geser tabel ke kanan untuk semua kolom (KD SALES & SALESMAN menempel di kiri). Di bawah nama "
+                               "divisi tertulis **Target Area** dari REKAP TARGET. **MUH** = gabungan semua salesman di luar "
+                               "TO Retail, TO Grosir, Motoris, KVS ST dan Sales Office. **Selisih** = rata-rata Harga Bruto "
+                               f"{n_per} bulan − total target (negatif = target di atas rata-rata penjualan).")
+                    st.markdown('<div class="tbl-wrap"><table class="tbl bd2"><thead><tr>' + hdr1 + "</tr><tr>" + hdr2 +
                                 "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>", unsafe_allow_html=True)
-                    st.caption(f"**Total Target semuanya (MU 245): {fmt_rp(tot_tgt[0])}** dari Target Area "
-                               f"**{fmt_rp(area_tgt_mu)}**" + ("" if full_scope else " — (filter salesman aktif: total hanya baris yang ditampilkan)"))
+                    st.caption(f"**Total Target: {fmt_rp(float(total.sum()))}** dari Target Area **{fmt_rp(area_tgt_mu)}**"
+                               + ("" if full_scope else " — (filter salesman aktif: total hanya baris yang ditampilkan)"))
 
-                    flat = pd.DataFrame({"Entitas": ents + ["TOTAL"]})
-                    for gi_, (nm_, _ic) in enumerate(groups):
-                        flat[f"{nm_} Kontribusi %"] = [(net_mu_ent[e_] / area_net_mu * 100) if (gi_ == 0 and area_net_mu)
-                                                        else (kontr.loc[e_, BD_KODE[gi_ - 1]] if gi_ else 0.0) for e_ in ents] + [tot_kont[gi_]]
-                        flat[f"{nm_} Adjustment %"] = [((tgt_ent.loc[e_, "MU"] / area_tgt_mu * 100) if (gi_ == 0 and area_tgt_mu)
-                                                         else (adj.loc[e_, BD_KODE[gi_ - 1]] if gi_ else 0.0)) for e_ in ents] + [tot_adj[gi_]]
-                        flat[f"{nm_} Target"] = [(tgt_ent.loc[e_, "MU" if gi_ == 0 else BD_KODE[gi_ - 1]]) for e_ in ents] + [tot_tgt[gi_]]
-                    download_button(flat.round(2), "Download Excel (Breakdown Target)", "breakdown_target.xlsx", "dl_bd_all")
+                    flat = pd.DataFrame({"KD SALES": list(ev["Kode"]) + [""], "SALESMAN": list(ev["Entitas"]) + ["TOTAL"]})
+                    for k_ in BD_KODE:
+                        flat[f"{BD_LABEL[k_]} %"] = [adj.loc[e_, k_] for e_ in ev.index] + [float(adj[k_].sum())]
+                        flat[f"{BD_LABEL[k_]} TARGET"] = [tgt.loc[e_, k_] for e_ in ev.index] + [float(tgt[k_].sum())]
+                    flat["TOTAL %"] = list(pct_tot) + [float(pct_tot.sum())]
+                    flat["TOTAL"] = list(total) + [float(total.sum())]
+                    flat[f"RATA-RATA {n_per} BLN"] = list(avg3) + [float(avg3.sum())]
+                    flat["SELISIH"] = list(selisih) + [float(selisih.sum())]
+                    download_button(flat.round(2), "Download Excel (BD TARGET)", "bd_target.xlsx", "dl_bd_main")
+
+            # ======================= TAB 2: Kontribusi 3 bulan =======================
+            with t_kon:
+                with st.container(border=True):
+                    st.markdown("#### 📊 Kontribusi per salesman — rata-rata Harga Bruto periode dasar")
+                    st.caption(f"Sama seperti sheet BASE DATA / PVT INTI di Excel: Harga Bruto per salesman per periode "
+                               f"({per_txt}), dirata-ratakan ({n_per} periode), lalu dibagi total area per divisi. "
+                               "Angka ini menjadi nilai awal Adjustment % di tab BD TARGET.")
+                    kon = pd.DataFrame({"KD SALES": ev["Kode"].values, "SALESMAN": ev["Entitas"].values})
+                    for p_ in kb["periode"]:
+                        kon[f"Periode {p_}"] = [fmt_rp(kb["pp"].loc[e_, p_]) if p_ in kb["pp"].columns else "-" for e_ in ev.index]
+                    kon[f"Rata-rata {n_per} bln"] = [fmt_rp(v_) for v_ in ev["Avg_ALL"]]
+                    kon["% ALL"] = [fmt_pct(v_, 2) for v_ in ev["Pct_ALL"]]
+                    for k_ in BD_KODE:
+                        kon[f"{BD_LABEL[k_]} rata-rata"] = [fmt_rp(v_) for v_ in ev[f"Avg_{k_}"]]
+                        kon[f"{BD_LABEL[k_]} %"] = [fmt_pct(v_, 2) for v_ in ev[f"Pct_{k_}"]]
+                    tot_row = {"KD SALES": "", "SALESMAN": "TOTAL"}
+                    for p_ in kb["periode"]:
+                        tot_row[f"Periode {p_}"] = fmt_rp(float(kb["pp"].loc[ev.index, p_].sum())) if p_ in kb["pp"].columns else "-"
+                    tot_row[f"Rata-rata {n_per} bln"] = fmt_rp(float(ev["Avg_ALL"].sum()))
+                    tot_row["% ALL"] = fmt_pct(float(ev["Pct_ALL"].sum()), 2)
+                    for k_ in BD_KODE:
+                        tot_row[f"{BD_LABEL[k_]} rata-rata"] = fmt_rp(float(ev[f"Avg_{k_}"].sum()))
+                        tot_row[f"{BD_LABEL[k_]} %"] = fmt_pct(float(ev[f"Pct_{k_}"].sum()), 2)
+                    kon = pd.concat([kon, pd.DataFrame([tot_row])], ignore_index=True)
+                    show_df(kon)
+                    kon_dl = pd.DataFrame({"KD SALES": ev["Kode"].values, "SALESMAN": ev["Entitas"].values})
+                    for p_ in kb["periode"]:
+                        kon_dl[f"Periode {p_}"] = [kb["pp"].loc[e_, p_] if p_ in kb["pp"].columns else 0 for e_ in ev.index]
+                    kon_dl[f"Rata-rata {n_per} bln"] = ev["Avg_ALL"].values
+                    kon_dl["% ALL"] = ev["Pct_ALL"].values
+                    for k_ in BD_KODE:
+                        kon_dl[f"{BD_LABEL[k_]} rata-rata"] = ev[f"Avg_{k_}"].values
+                        kon_dl[f"{BD_LABEL[k_]} %"] = ev[f"Pct_{k_}"].values
+                    download_button(kon_dl.round(4), "Download Excel (Kontribusi)", "bd_kontribusi.xlsx", "dl_bd_kon")
+
+            # ======================= TAB 3: Target Area (pivot) =======================
+            with t_area:
+                with st.container(border=True):
+                    st.markdown("#### 🧮 Target Area per divisi (hasil PIVOT dari REKAP TARGET)")
+                    cnt_ = df_bd.groupby("_divisi_norm").size()
+                    piv = pd.DataFrame({
+                        "Kode Divisi": BD_KODE,
+                        "Divisi": [BD_LABEL[k_] for k_ in BD_KODE],
+                        "Jumlah Baris (SKU x Outlet)": [int(cnt_.get(k_, 0)) for k_ in BD_KODE],
+                        "Target Area": [fmt_rp(area_tgt_div[k_]) for k_ in BD_KODE]})
+                    piv = pd.concat([piv, pd.DataFrame([{
+                        "Kode Divisi": "", "Divisi": "GRAND TOTAL",
+                        "Jumlah Baris (SKU x Outlet)": int(sum(int(cnt_.get(k_, 0)) for k_ in BD_KODE)),
+                        "Target Area": fmt_rp(area_tgt_mu)}])], ignore_index=True)
+                    show_df(piv)
+                    lain_ = {k_: v_ for k_, v_ in area_target_divisi.items() if k_ not in BD_KODE and k_.lower() not in ("nan", "none", "") and v_}
+                    if lain_:
+                        st.caption("Kode divisi lain di REKAP TARGET yang TIDAK ikut dihitung: " +
+                                   ", ".join(f"{k_} ({fmt_rp(v_)})" for k_, v_ in lain_.items()))
+
+            # ======================= TAB 4: Rekap Target =======================
+            with t_rekap:
+                with st.container(border=True):
+                    st.markdown("#### 📄 REKAP TARGET (isi sheet dari file Excel)")
+                    show_df(df_bd[["Kode Outlet", "SKU", "Qty", "Divisi", "Target"]], height=480)
+                    download_button(df_bd[["Kode Outlet", "SKU", "Qty", "Divisi", "Target"]],
+                                    "Download Excel (Rekap Target)", "rekap_target.xlsx", "dl_bd_rekap")
+
 
 if page == "🔗 Ikat Target":
     with st.container(border=True):

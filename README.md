@@ -388,3 +388,34 @@ langsung dan dikonfirmasi sebelum dikerjakan:
     produktivitas / tanpa CB di DMP untuk %MHS) **tidak diranking**, ditaruh paling bawah — bukan dihitung 0.
   - Filter Team awalnya hanya berisi Team yang punya standar produktivitas ("Lainnya" bisa ditambahkan manual).
   - Mengikuti filter Periode/Week/Salesman sidebar; %MHS dari seluruh outlet salesman (tanpa filter Rayon).
+
+## Update 4.4 (Breakdown Target dibangun ulang, mengikuti file Excel Target)
+
+Menu **🧩 Breakdown Target** sekarang meniru alur file `TARGET_DES_2026_M245.xlsx`:
+
+- **Tabel utama = sheet `BD TARGET (2)`**: KD SALES | SALESMAN | tiap divisi **% + TARGET** (COFFEE, HEALTH FOOD,
+  INSTANT FOOD, HOME CARE) | TOTAL **% + TOTAL**. Di bawah nama divisi tertulis **Target Area** (hasil PIVOT dari
+  `REKAP TARGET`). Ditambah 2 kolom bantu seperti kolom Q dan P di Excel: **RATA-RATA 3 BLN** (Harga Bruto) dan
+  **SELISIH** (= rata-rata − total target). Baris: TO Retail & TO Grosir individual, satu baris **MUH**, lalu
+  Motoris / KVS ST / Sales Office individual, ditutup baris **TOTAL**. KD SALES & SALESMAN menempel di kiri.
+- **Kontribusi dari 3 bulan terakhir** (sama seperti sheet `BASE DATA` / `PVT INTI`): Harga Bruto (F + R, retur sudah
+  negatif) per Kode Sales per divisi pada **3 Periode terakhir** di data LBP tahun aktif, dirata-ratakan, dibagi total
+  area pada divisi yang sama. Periode dasar bisa diganti lewat pilihan "Periode dasar kontribusi" (mis. kalau periode
+  terbaru baru berjalan sebagian). Tidak terpengaruh filter Periode/Week di sidebar; filter Salesman hanya menentukan
+  baris yang tampil, pembaginya tetap seluruh area.
+- **Adjustment %** per divisi tetap bisa diedit (nilai awal = Kontribusi %), tombol Reset, dan pengecekan total
+  tiap divisi = 100%. Di Excel persentase MUH / Motoris / KVS ST memang diketik manual — di sini tinggal diedit.
+- 4 tab: **BD TARGET** | **Kontribusi 3 Bulan** (rincian per periode, rata-rata, %) | **Target Area (Pivot)** |
+  **Rekap Target** (isi sheet `REKAP TARGET`). Tiap tab punya tombol Download Excel.
+- Pengelompokan memakai **Kode Sales**, bukan nama: salesman yang diganti di tengah periode (mis. ANDY → A.SUGIANOOR,
+  kode 896026) tetap satu baris, nama diambil dari transaksi terakhir.
+- **Loader file target diganti**: hanya sheet `REKAP TARGET` yang dibaca (openpyxl `read_only`). Sebelumnya
+  `pd.read_excel` memuat seluruh workbook; file target yang menyertakan sheet data mentah (±120 MB) bisa membuat app
+  kehabisan memori. File yang diupload tidak lagi disimpan utuh di sesi — hanya tabel REKAP TARGET-nya.
+- Label divisi 6 di menu ini **HEALTH FOOD** (mengikuti `BD TARGET (2)`); menu lain tetap "Cereal". Ubah di
+  konstanta `BD_LABEL` kalau ingin diseragamkan.
+- Validasi ke Excel: rata-rata Harga Bruto per divisi (Coffee 1.802.971.850 · Cereal 2.372.543.431 ·
+  Instant Food 1.882.169.481 · Home Care 1.342.637.122) dan Target Area (total 8.571.832.188) sama dengan pivot di file.
+- **Perbaikan bug (Ranking Salesman)**: halaman error "Index contains duplicate entries, cannot reshape" kalau satu nama
+  salesman dipakai di lebih dari satu Kode Sales (mis. "VACANT MOTORIS BJM"). `hitung_skor_subbrand` sekarang
+  menjumlahkan Target & Net Sales per nama x divisi sebelum di-pivot. Semua 16 menu sudah diuji jalan tanpa error.
