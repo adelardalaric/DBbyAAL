@@ -419,3 +419,17 @@ Menu **🧩 Breakdown Target** sekarang meniru alur file `TARGET_DES_2026_M245.x
 - **Perbaikan bug (Ranking Salesman)**: halaman error "Index contains duplicate entries, cannot reshape" kalau satu nama
   salesman dipakai di lebih dari satu Kode Sales (mis. "VACANT MOTORIS BJM"). `hitung_skor_subbrand` sekarang
   menjumlahkan Target & Net Sales per nama x divisi sebelum di-pivot. Semua 16 menu sudah diuji jalan tanpa error.
+
+## Update 4.5 (Menu MHS: Summary per Klasifikasi Outlet)
+
+Section baru **🧮 Summary per Klasifikasi Outlet** di menu **📦 MHS** (di bawah "% MHS Keseluruhan"), formatnya mengikuti
+contoh di Excel: `KODE SALES | CHANNEL | TARGET | JML TK | TK ACHIEV | %`, satu blok per sales, ditutup baris **TOTAL**.
+
+- **TARGET** = Target SKU klasifikasi (RETAIL KIOS 7, RETAIL LARGE 10, GROSIR SNACK 10, GROSIR KELONTONG 15,
+  GROSIR MODERN 15, MINIMARKET 20, SUPERMARKET 25; KANTIN/WARDUH 5 hanya tampil kalau salesman punya outletnya).
+- **JML TK** = jumlah outlet di DMP per Kode Sales & klasifikasi (pembagi yang sama dengan "% MHS Keseluruhan").
+- **TK ACHIEV** = jumlah outlet lolos MHS (SKU Terjual ≥ Target SKU) pada data yang difilter.
+- **%** = TK ACHIEV ÷ JML TK; baris TOTAL = jumlah semua klasifikasi (JML TK, TK ACHIEV) dan % gabungannya.
+- Ikut filter Salesman, Rayon (pembagi ikut disaring), Periode dan Week. Outlet yang belum terklasifikasi di DMP tidak dihitung.
+- Dua tab: **Per Sales** (semua salesman terpilih) dan **Total per Klasifikasi** (gabungan). Masing-masing ada tombol Download Excel.
+- Butuh file DMP (untuk JML TK); tanpa DMP muncul pesan untuk upload.

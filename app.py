@@ -363,6 +363,12 @@ def inject_css():
     table.tbl.bd2 tr.muh td {{ font-style:italic; }}
     table.tbl.bd2 td {{ color:#E8EAF4; }}
     table.tbl.bd2 td.bad {{ color:#f87171; }}
+    /* Summary per Klasifikasi Outlet (menu MHS, Update 4.5) */
+    table.tbl.mhs2 td {{ color:#E8EAF4; }}
+    table.tbl.mhs2 td.l, table.tbl.mhs2 th.l {{ text-align:left; }}
+    table.tbl.mhs2 td.n {{ text-align:right; font-variant-numeric:tabular-nums; }}
+    table.tbl.mhs2 tr.first td {{ border-top:2px solid rgba(140,160,210,0.35); }}
+    table.tbl.mhs2 tr.tot td {{ font-weight:800; background:rgba(125,211,252,0.10); }}
     table.tbl tr.row-alert td {{ background:#3b1414; color:#fca5a5; }}
     table.tbl td.c-bad {{ color:#f87171; font-weight:700; }}
     table.tbl td.c-ok {{ color:#4ade80; font-weight:700; }}
@@ -1037,6 +1043,86 @@ def hitung_mhs_by_salesman(tampil: pd.DataFrame, df_scope: pd.DataFrame, outlet_
     out = agg.rename(columns={"Outlet_Lolos": "Outlet Lolos MHS", "Total_Outlet": "Total Outlet Bertransaksi",
                                "team_simple": "Team"})
     return out.drop(columns=[COL["kode_sales"]])
+
+
+# ---------------------------------------------------------------- MHS per Klasifikasi Outlet (Update 4.5)
+# (kunci TARGET_SKU_BY_CLASS, label tampilan). Kantin & Warduh hanya muncul kalau salesman punya outletnya.
+MHS_KLAS_ORDER = [("Kios", "RETAIL KIOS"), ("Retail Large", "RETAIL LARGE"), ("Grosir Snack", "GROSIR SNACK"),
+                  ("Grosir Kelontong", "GROSIR KELONTONG"), ("Grosir Modern", "GROSIR MODERN"),
+                  ("Minimarket", "MINIMARKET"), ("Supermarket", "SUPERMARKET"),
+                  ("Kantin", "KANTIN"), ("Warduh", "WARDUH")]
+MHS_KLAS_OPSIONAL = ("Kantin", "Warduh")
+
+
+def hitung_mhs_by_klasifikasi(tampil: pd.DataFrame, dmp: pd.DataFrame, sales_list: pd.DataFrame) -> pd.DataFrame:
+    """Summary MHS per Kode Sales x klasifikasi outlet (format: KODE SALES | CHANNEL | TARGET | JML TK | TK ACHIEV | %).
+      TARGET    = Target SKU klasifikasi (TARGET_SKU_BY_CLASS)
+      JML TK    = jumlah outlet di DMP pada Kode Sales & klasifikasi itu (pembagi, sama dengan % MHS Keseluruhan)
+      TK ACHIEV = jumlah outlet yang lolos MHS (SKU Terjual >= Target SKU) pada data yang sedang difilter
+      %         = TK ACHIEV / JML TK ; baris TOTAL per salesman = jumlah semua klasifikasi.
+    sales_list: DataFrame kolom ['Kode Sales', 'Salesman']. Outlet tanpa klasifikasi di DMP tidak ikut dihitung."""
+    if dmp is not None and not dmp.empty:
+        jml = (dmp.dropna(subset=["Kategori Channel"])
+               .groupby(["Kode Sales (DMP)", "Kategori Channel"])[COL["outlet"]].nunique())
+    else:
+        jml = pd.Series(dtype=int)
+    if tampil is not None and not tampil.empty:
+        ach = (tampil[tampil["Lolos MHS"]].groupby([COL["kode_sales"], "Kategori Channel"])["No Outlet"].nunique())
+    else:
+        ach = pd.Series(dtype=int)
+    rows = []
+    for kode, nama in sales_list[["Kode Sales", "Salesman"]].itertuples(index=False):
+        tj, ta = 0, 0
+        for key, label in MHS_KLAS_ORDER:
+            j_ = int(jml.get((kode, key), 0))
+            a_ = int(ach.get((kode, key), 0))
+            if key in MHS_KLAS_OPSIONAL and j_ == 0 and a_ == 0:
+                continue
+            tj += j_
+            ta += a_
+            rows.append({"Kode Sales": kode, "Salesman": nama, "Channel": label, "Target": TARGET_SKU_BY_CLASS[key],
+                         "JML TK": j_, "TK ACHIEV": a_, "%": (a_ / j_ * 100) if j_ else 0.0, "Total": False})
+        rows.append({"Kode Sales": "", "Salesman": nama, "Channel": "TOTAL", "Target": np.nan,
+                     "JML TK": tj, "TK ACHIEV": ta, "%": (ta / tj * 100) if tj else 0.0, "Total": True})
+    return pd.DataFrame(rows, columns=["Kode Sales", "Salesman", "Channel", "Target", "JML TK", "TK ACHIEV", "%", "Total"])
+
+
+def ringkas_klasifikasi_total(det: pd.DataFrame) -> pd.DataFrame:
+    """Gabungkan hasil hitung_mhs_by_klasifikasi semua salesman -> total per klasifikasi (+ baris TOTAL)."""
+    d = det[~det["Total"]]
+    if d.empty:
+        return pd.DataFrame(columns=["Channel", "Target", "JML TK", "TK ACHIEV", "%", "Total"])
+    g = d.groupby("Channel", sort=False).agg(Target=("Target", "first"), **{"JML TK": ("JML TK", "sum"),
+                                                                           "TK ACHIEV": ("TK ACHIEV", "sum")}).reset_index()
+    g["%"] = np.where(g["JML TK"] > 0, g["TK ACHIEV"] / g["JML TK"].where(g["JML TK"] > 0, 1) * 100, 0.0)
+    g["Total"] = False
+    tj, ta = int(g["JML TK"].sum()), int(g["TK ACHIEV"].sum())
+    tot = pd.DataFrame([{"Channel": "TOTAL", "Target": np.nan, "JML TK": tj, "TK ACHIEV": ta,
+                         "%": (ta / tj * 100) if tj else 0.0, "Total": True}])
+    return pd.concat([g, tot], ignore_index=True)
+
+
+def html_mhs_klasifikasi(d: pd.DataFrame, per_sales: bool, max_height: int = 560) -> str:
+    import html as _h
+    head = ["KODE SALES", "SALESMAN", "CHANNEL"] if per_sales else ["CHANNEL"]
+    head += ["TARGET", "JML TK", "TK ACHIEV", "%"]
+    th = "".join(f'<th class="{"l" if i < (3 if per_sales else 1) else ""}">{h_}</th>' for i, h_ in enumerate(head))
+    body, new_blok = [], True
+    for r in d.to_dict("records"):
+        cls = ["tot"] if r["Total"] else []
+        if per_sales and new_blok:
+            cls.append("first")
+        new_blok = bool(r["Total"])
+        tds = ""
+        if per_sales:
+            tds += f'<td class="l">{_h.escape(str(r["Kode Sales"]))}</td><td class="l">{_h.escape(str(r["Salesman"]))}</td>'
+        tds += f'<td class="l">{_h.escape(str(r["Channel"]))}</td>'
+        tds += f'<td class="n">{"" if pd.isna(r["Target"]) else int(r["Target"])}</td>'
+        tds += (f'<td class="n">{int(r["JML TK"]):,}</td><td class="n">{int(r["TK ACHIEV"]):,}</td>'
+                f'<td class="n">{fmt_pct(r["%"])}</td>')
+        body.append(f'<tr class="{" ".join(cls)}">{tds}</tr>')
+    return (f'<div class="tbl-wrap" style="max-height:{max_height}px;"><table class="tbl mhs2"><thead><tr>{th}</tr></thead>'
+            f'<tbody>{"".join(body)}</tbody></table></div>')
 
 
 # ---------------------------------------------------------------- Ranking Salesman (Update 4.3)
@@ -2397,6 +2483,40 @@ if page == "📦 MHS":
         with colt:
             show_df(format_cols(mhs_by_sales, pct_cols=["% MHS"]), hide_index=True,
                          use_container_width=True, height=320)
+
+    st.write("")
+    with st.container(border=True):
+        st.markdown("#### 🧮 Summary per Klasifikasi Outlet")
+        st.caption("**JML TK** = jumlah outlet di DMP (per Kode Sales & klasifikasi) · **TK ACHIEV** = outlet yang lolos MHS "
+                   "(SKU Terjual ≥ Target SKU) · **%** = TK ACHIEV ÷ JML TK · **TARGET** = Target SKU klasifikasi. Ikut filter "
+                   "Salesman, Rayon, Periode dan Week. Kantin/Warduh hanya tampil kalau ada outletnya. Outlet yang belum "
+                   "terklasifikasi di DMP tidak dihitung.")
+        if dmp_master.empty:
+            st.info("Upload file DMP dulu supaya JML TK (jumlah outlet per klasifikasi) bisa dihitung.")
+        else:
+            sales_list_k = (df_filtered[df_filtered[COL["salesman"]].isin(salesman_mhs)]
+                            .sort_values(COL["tanggal"]).groupby(COL["kode_sales"], as_index=False)[COL["salesman"]].last()
+                            .rename(columns={COL["kode_sales"]: "Kode Sales", COL["salesman"]: "Salesman"})
+                            .sort_values(["Salesman", "Kode Sales"]))
+            dmp_k = dmp_master
+            if rayon_opts and rayon_mhs and len(rayon_mhs) < len(rayon_opts):
+                dmp_k = dmp_master[dmp_master["Rayon"].isin(rayon_mhs)]       # pembagi ikut filter Rayon
+            det_k = hitung_mhs_by_klasifikasi(tampil, dmp_k, sales_list_k)
+            if det_k.empty:
+                st.info("Tidak ada salesman pada filter saat ini.")
+            else:
+                tab_ps, tab_tot = st.tabs(["👤 Per Sales", "🏪 Total per Klasifikasi"])
+                with tab_ps:
+                    st.markdown(html_mhs_klasifikasi(det_k, per_sales=True), unsafe_allow_html=True)
+                    dl_k = det_k.drop(columns=["Total"]).rename(columns={"Kode Sales": "KODE SALES", "Salesman": "SALESMAN",
+                                                                          "Channel": "CHANNEL", "Target": "TARGET"})
+                    download_button(dl_k.round(1), "Download Excel (MHS per Klasifikasi per Sales)",
+                                    "mhs_per_klasifikasi_per_sales.xlsx", "dl_mhs_klas_sales")
+                with tab_tot:
+                    tot_k = ringkas_klasifikasi_total(det_k)
+                    st.markdown(html_mhs_klasifikasi(tot_k, per_sales=False), unsafe_allow_html=True)
+                    download_button(tot_k.drop(columns=["Total"]).round(1), "Download Excel (MHS Total per Klasifikasi)",
+                                    "mhs_total_per_klasifikasi.xlsx", "dl_mhs_klas_total")
 
     st.write("")
     with st.container(border=True):
